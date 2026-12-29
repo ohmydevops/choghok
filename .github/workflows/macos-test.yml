@@ -1,0 +1,47 @@
+name: macOS test
+on:
+  push:
+    branches: [macos-test]
+    paths: ['macOS/**', 'Windows/ui/**', '.github/workflows/macos-test.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    defaults:
+      run:
+        working-directory: macOS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          npm ci --ignore-scripts
+          mkdir bird.iconset
+          for size in 16 32 128 256 512; do
+            sips -s format png -z "$size" "$size" ../Windows/bird.ico --out "bird.iconset/icon_${size}x${size}.png"
+            sips -s format png -z "$((size*2))" "$((size*2))" ../Windows/bird.ico --out "bird.iconset/icon_${size}x${size}@2x.png"
+          done
+          iconutil -c icns bird.iconset
+          node build.mjs ${{ matrix.arch }}
+      - name: Verify bundle and transcribe speech
+        run: |
+          bundle="out/Choghok-darwin-${{ matrix.arch }}/Choghok.app"
+          codesign --force --deep --sign - "$bundle"
+          codesign --verify --deep --strict "$bundle"
+          file "$bundle/Contents/MacOS/Choghok"
+          CHOGHOK_SMOKE="$PWD/../docs/beyzaie-shahnameh.mp3" "$bundle/Contents/MacOS/Choghok"
+          ditto -c -k --keepParent "$bundle" Choghok-${{ matrix.arch }}.zip
+          shasum -a 256 *.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Choghok-macOS-${{ matrix.arch }}
+          path: macOS/*.zip
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
